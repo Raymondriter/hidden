@@ -1,0 +1,1 @@
+- app: ignore menu-bar clock clicks while a full-screen window hides the menu bar so clicks on full-screen app controls are not replayed.

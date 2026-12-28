@@ -544,8 +544,23 @@ final class SystemMenuBarClock: MenuBarClockProviding {
     static let clockStripReach: CGFloat = 260
 
     static func isNearClockStrip(_ location: CGPoint, isLTR: Bool = Constant.isUsingLTRLanguage) -> Bool {
-        guard isInMenuBar(location, margin: nearMenuBarMargin),
-              let screen = NSScreen.screens.first(where: { location.x >= $0.frame.minX && location.x <= $0.frame.maxX }) else { return false }
+        return isNearClockStrip(location,
+                                screens: ScreenGeometry.current(),
+                                isLTR: isLTR,
+                                isMenuBarAutoHidden: ScreenGeometry.isSystemMenuBarAutoHidden())
+    }
+
+    static func isNearClockStrip(_ location: CGPoint,
+                                 screens: [ScreenGeometry],
+                                 isLTR: Bool = Constant.isUsingLTRLanguage,
+                                 defaultThickness: CGFloat = NSStatusBar.system.thickness,
+                                 isMenuBarAutoHidden: Bool = false) -> Bool {
+        guard isInMenuBar(location,
+                          screens: screens,
+                          margin: nearMenuBarMargin,
+                          defaultThickness: defaultThickness,
+                          isMenuBarAutoHidden: isMenuBarAutoHidden),
+              let screen = screens.first(where: { location.x >= $0.frame.minX && location.x <= $0.frame.maxX }) else { return false }
         return isWithinClockReach(x: location.x, screenMinX: screen.frame.minX, screenMaxX: screen.frame.maxX, isLTR: isLTR)
     }
 
@@ -559,10 +574,23 @@ final class SystemMenuBarClock: MenuBarClockProviding {
     // Keeps the Accessibility lookups to clicks in a menu bar. CoreGraphics
     // coordinates (origin at the primary display's top left).
     static func isInMenuBar(_ location: CGPoint, margin: CGFloat = 0) -> Bool {
-        guard let primaryHeight = NSScreen.screens.first?.frame.maxY else { return false }
-        return NSScreen.screens.contains { screen in
+        return isInMenuBar(location,
+                           screens: ScreenGeometry.current(),
+                           margin: margin,
+                           isMenuBarAutoHidden: ScreenGeometry.isSystemMenuBarAutoHidden())
+    }
+
+    static func isInMenuBar(_ location: CGPoint,
+                            screens: [ScreenGeometry],
+                            margin: CGFloat = 0,
+                            defaultThickness: CGFloat = NSStatusBar.system.thickness,
+                            isMenuBarAutoHidden: Bool = false) -> Bool {
+        guard let primaryHeight = screens.first?.frame.maxY else { return false }
+        return screens.contains { screen in
+            let height = screen.menuBarHeight(defaultThickness: defaultThickness,
+                                              isMenuBarAutoHidden: isMenuBarAutoHidden)
+            guard height >= 1 else { return false }
             let top = primaryHeight - screen.frame.maxY
-            let height = max(screen.frame.maxY - screen.visibleFrame.maxY, screen.safeAreaInsets.top, NSStatusBar.system.thickness)
             return location.x >= screen.frame.minX && location.x <= screen.frame.maxX
                 && location.y >= top && location.y <= top + height + margin
         }
