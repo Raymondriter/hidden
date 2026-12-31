@@ -1757,12 +1757,12 @@ final class NativeVisibilityEngineTests: XCTestCase {
     func testAClickAtTheTopEdgeOfTheBarIsAClockClick() {
         let frame = SystemMenuBarClock.clickFrame(item: clockItem, host: clockHost)
         let verdict = ClockMouseDown.evaluate(modifiersBlock: false, inMenuBar: true, nearClockStrip: true,
-                                              location: CGPoint(x: 870, y: 1.5),
+                                              location: CGPoint(x: 870, y: 1.5), landedOnAppWindow: { false },
                                               clockFrames: { [frame] }, panelIsOpen: { false }, isLTR: true)
         XCTAssertEqual(verdict.clock, frame)
         XCTAssertNil(verdict.note, "nothing is dropped")
         let bottom = ClockMouseDown.evaluate(modifiersBlock: false, inMenuBar: true, nearClockStrip: true,
-                                             location: CGPoint(x: 870, y: 28.5),
+                                             location: CGPoint(x: 870, y: 28.5), landedOnAppWindow: { false },
                                              clockFrames: { [frame] }, panelIsOpen: { false }, isLTR: true)
         XCTAssertEqual(bottom.clock, frame)
         XCTAssertNil(bottom.note)
@@ -5346,7 +5346,8 @@ final class ClockClickReplayTests: XCTestCase {
         func verdict(modifiers: Bool = false, inBar: Bool = true, near: Bool = true, at x: CGFloat = 1850, y: CGFloat = 12,
                      frames: [CGRect]? = nil, panelOpen: Bool = false) -> (clock: CGRect?, note: ClockClickNote?) {
             return ClockMouseDown.evaluate(modifiersBlock: modifiers, inMenuBar: inBar, nearClockStrip: near,
-                                           location: CGPoint(x: x, y: y), clockFrames: { frames ?? [clockFrame] },
+                                           location: CGPoint(x: x, y: y), landedOnAppWindow: { false },
+                                           clockFrames: { frames ?? [clockFrame] },
                                            panelIsOpen: { panelOpen }, isLTR: true)
         }
         XCTAssertEqual(verdict().clock, clockFrame)
@@ -5371,67 +5372,43 @@ final class ClockClickReplayTests: XCTestCase {
         XCTAssertFalse(SystemMenuBarClock.isWithinClockReach(x: 1900, screenMinX: 0, screenMaxX: 2000, isLTR: false))
     }
 
-    // Issue #677: when a full-screen window hides the menu bar (visibleFrame == frame
-    // and auto-hide is off), clicks in the top strip of that display must not count as
-    // menu-bar or near-clock clicks even when AXExtrasMenuBar overlaps Chrome's "+" button.
-    func testFullScreenHiddenMenuBarRejectsClockHitTest() {
-        let primary = ScreenGeometry(frame: NSRect(x: 0, y: 0, width: 1512, height: 982),
-                                     visibleFrame: NSRect(x: 0, y: 0, width: 1512, height: 952))
-        let secondaryFullScreen = ScreenGeometry(frame: NSRect(x: 1512, y: 982, width: 1440, height: 1080),
-                                                 visibleFrame: NSRect(x: 1512, y: 982, width: 1440, height: 1080))
-        let screens = [primary, secondaryFullScreen]
+    // Issue #677: macOS 27.2.1 keeps the 30 pt gap in `visibleFrame` in full screen, so
+    // a click in the strip still reads as in the menu bar. The window that took it tells.
+    func testFullScreenClickOnAppWindowIsNotAClockClick() {
+        let clock = CGRect(x: 1400, y: 0, width: 112, height: 30)
 
-        // Secondary display top in CG coords is 982 - 2062 = -1080; y = -1057 is 23 pt below top.
-        let chromePlusClick = CGPoint(x: 2685, y: -1057)
-        XCTAssertFalse(SystemMenuBarClock.isInMenuBar(chromePlusClick, screens: screens, defaultThickness: 24, isMenuBarAutoHidden: false),
-                       "full-screen display hides the menu bar")
-        XCTAssertFalse(SystemMenuBarClock.isInMenuBar(chromePlusClick, screens: screens, margin: SystemMenuBarClock.nearMenuBarMargin,
-                                                      defaultThickness: 24, isMenuBarAutoHidden: false),
-                       "margin must not revive a hidden menu bar band")
-        XCTAssertFalse(SystemMenuBarClock.isNearClockStrip(chromePlusClick, screens: screens, isLTR: true,
-                                                           defaultThickness: 24, isMenuBarAutoHidden: false),
-                       "full-screen click must not log an outsideMenuBar note")
+        func verdict(windowLayer: Int?) -> (clock: CGRect?, note: ClockClickNote?, readClocks: Bool) {
+            var readClocks = false
+            let result = ClockMouseDown.evaluate(
+                modifiersBlock: false,
+                inMenuBar: true, nearClockStrip: true,
+                location: CGPoint(x: 1450, y: 12),
+                landedOnAppWindow: { SystemMenuBarClock.landedOnAppWindow(7, layerOf: { _ in windowLayer }) },
+                clockFrames: { readClocks = true; return [clock] },
+                panelIsOpen: { false },
+                isLTR: true)
+            return (result.clock, result.note, readClocks)
+        }
 
-        var queriedAX = false
-        let overlappingClockFrame = CGRect(x: 2650, y: -1080, width: 120, height: 30)
-        let verdict = ClockMouseDown.evaluate(
-            modifiersBlock: false,
-            inMenuBar: SystemMenuBarClock.isInMenuBar(chromePlusClick, screens: screens, defaultThickness: 24, isMenuBarAutoHidden: false),
-            nearClockStrip: SystemMenuBarClock.isNearClockStrip(chromePlusClick, screens: screens, isLTR: true,
-                                                                defaultThickness: 24, isMenuBarAutoHidden: false),
-            location: chromePlusClick,
-            clockFrames: {
-                queriedAX = true
-                return [overlappingClockFrame]
-            },
-            panelIsOpen: { false },
-            isLTR: true)
-        XCTAssertNil(verdict.clock)
-        XCTAssertNil(verdict.note)
-        XCTAssertFalse(queriedAX, "must not query AXExtrasMenuBar when menu bar is hidden")
+        // Bar hidden: the app's window at layer 0 took the click.
+        let hidden = verdict(windowLayer: 0)
+        XCTAssertNil(hidden.clock)
+        XCTAssertNil(hidden.note, "not a click just outside the strip")
+        XCTAssertFalse(hidden.readClocks)
 
-        // Full-screen on a notched display also has no visible menu bar band.
-        let notchFullScreen = ScreenGeometry(frame: NSRect(x: 0, y: 0, width: 1512, height: 982),
-                                             visibleFrame: NSRect(x: 0, y: 0, width: 1512, height: 982),
-                                             safeAreaTop: 37)
-        XCTAssertFalse(SystemMenuBarClock.isInMenuBar(CGPoint(x: 1450, y: 12), screens: [notchFullScreen],
-                                                      defaultThickness: 24, isMenuBarAutoHidden: false))
+        // Bar slid down, or a window the list does not know: still the clock's.
+        XCTAssertEqual(verdict(windowLayer: 24).clock, clock)
+        XCTAssertEqual(verdict(windowLayer: nil).clock, clock)
+        XCTAssertFalse(SystemMenuBarClock.landedOnAppWindow(0, layerOf: { _ in 0 }))
+        XCTAssertFalse(SystemMenuBarClock.landedOnAppWindow(-1, layerOf: { _ in 0 }))
+    }
 
-        // Normal visible menu bar on the primary display continues to match.
-        XCTAssertTrue(SystemMenuBarClock.isInMenuBar(CGPoint(x: 1450, y: 12), screens: screens,
-                                                     defaultThickness: 24, isMenuBarAutoHidden: false))
-        XCTAssertTrue(SystemMenuBarClock.isNearClockStrip(CGPoint(x: 1450, y: 40), screens: screens, isLTR: true,
-                                                          defaultThickness: 24, isMenuBarAutoHidden: false))
-
-        // Auto-hidden menu bar on a non-full-screen space still falls back to bar thickness / notch height.
-        let autoHidePlain = ScreenGeometry(frame: NSRect(x: 0, y: 0, width: 1512, height: 982),
-                                           visibleFrame: NSRect(x: 0, y: 0, width: 1512, height: 982))
-        XCTAssertTrue(SystemMenuBarClock.isInMenuBar(CGPoint(x: 1450, y: 12), screens: [autoHidePlain],
-                                                     defaultThickness: 24, isMenuBarAutoHidden: true))
-        XCTAssertFalse(SystemMenuBarClock.isInMenuBar(CGPoint(x: 1450, y: 40), screens: [autoHidePlain],
-                                                      defaultThickness: 24, isMenuBarAutoHidden: true))
-        XCTAssertTrue(SystemMenuBarClock.isInMenuBar(CGPoint(x: 1450, y: 35), screens: [notchFullScreen],
-                                                     defaultThickness: 24, isMenuBarAutoHidden: true))
+    // Just below the strip every click lands on an app's window; the note stays.
+    func testClickBelowTheStripStillLeavesANote() {
+        let result = ClockMouseDown.evaluate(modifiersBlock: false, inMenuBar: false, nearClockStrip: true,
+                                             location: CGPoint(x: 1450, y: 40), landedOnAppWindow: { true },
+                                             clockFrames: { [] }, panelIsOpen: { false }, isLTR: true)
+        XCTAssertEqual(result.note, .outsideMenuBar)
     }
 
     func testEveryNoteHasItsOwnLineAndRepeatsAreThrottled() {
