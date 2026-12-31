@@ -1,52 +1,37 @@
-# Verification: Full-Screen Hidden Menu Bar Clock Hit Test Guard (#677)
+# Verification: a full-screen click is not a clock click (#677)
 
-## Scope
-Verified that `SystemMenuBarClock.isInMenuBar` and `SystemMenuBarClock.isNearClockStrip` delegate bar-height computation to `ScreenGeometry.menuBarHeight(defaultThickness:isMenuBarAutoHidden:)` with `ScreenGeometry.isSystemMenuBarAutoHidden()`. When a full-screen window hides the menu bar (`visibleFrame.maxY == frame.maxY` with `isMenuBarAutoHidden == false`), the bar height is `0`, so clicks in the top strip of a full-screen app (such as Chrome's "+" tab-strip button) return `false`, do not query `AXExtrasMenuBar`, and do not replay synthetic `CGEvent` clicks. Normal visible menu bars and auto-hidden non-full-screen menu bars continue to match.
+A click counts as a clock click only when the window that took it is at the menu bar's level or above. In full screen with the bar hidden the app's own window (layer 0) takes the click, so Hidden Bar no longer replays it. The earlier version of this change read `visibleFrame`, which keeps its 30 pt gap in full screen on macOS 27.2.1 and so did not stop the replay.
 
-## Build and Unit Tests (Both Schemes)
-Command:
-```sh
-bash scripts/test.sh --unit-only
-```
+The check covers clicks inside the menu bar strip only. A click just below the strip always lands on an app's window, so guarding the "just outside the menu bar strip" note the same way would remove that note everywhere.
+
+## Unit tests, both schemes
+
+Command: bash scripts/test.sh --unit-only
 Exit: 0
 Output:
 ```text
-selection: --unit-only: HiddenBarTests (no app host)   (parallel testing: YES, schemes: both, parallel)
 scheme                    build_s   test_s  total_s  passed  failed  result
-Hidden Bar                   22.6     19.3     41.9     667       0  ok
-Hidden Bar App Store         25.9     18.1     44.0     675       0  ok
-wall clock                                     44.4
+Hidden Bar                   21.7     25.4     47.1     668       0  ok
+Hidden Bar App Store         21.5     27.2     48.7     676       0  ok
 ```
-Verdict: GREEN
+Verdict: PASS
 
-## Targeted Regression Tests
-Command:
-```sh
-xcodebuild test -project "Hidden Bar.xcodeproj" -scheme "Hidden Bar" -configuration Debug-Direct -testLanguage en -testRegion US CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO -only-testing:HiddenBarTests/ClockClickReplayTests
-```
-Exit: 0
-Output:
-```text
-Test suite 'ClockClickReplayTests' started
-Test case 'ClockClickReplayTests.testFullScreenHiddenMenuBarRejectsClockHitTest()' passed
-** TEST SUCCEEDED **
-```
-Verdict: GREEN
+## Negative control
 
-## Negative Control
-Mutation: replaced `screen.menuBarHeight(defaultThickness: defaultThickness, isMenuBarAutoHidden: isMenuBarAutoHidden)` in `SystemMenuBarClock.isInMenuBar` with `screen.menuBarHeightFloor(defaultThickness: defaultThickness)` (restoring the pre-fix unconditional `NSStatusBar.system.thickness` fallback), then ran `ClockClickReplayTests/testFullScreenHiddenMenuBarRejectsClockHitTest` as a negative control.
+Mutation: removed `guard !landedOnAppWindow() else { return (nil, nil) }` from `ClockMouseDown.evaluate`.
 
-Command:
-```sh
-xcodebuild test -project "Hidden Bar.xcodeproj" -scheme "Hidden Bar" -configuration Debug-Direct -testLanguage en -testRegion US CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO -only-testing:HiddenBarTests/ClockClickReplayTests/testFullScreenHiddenMenuBarRejectsClockHitTest
-```
+Command: xcodebuild test -project "Hidden Bar.xcodeproj" -scheme "Hidden Bar" -configuration Debug-Direct -testLanguage en -testRegion US CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO -derivedDataPath "$TMPDIR/hbdd" -only-testing:HiddenBarTests/ClockClickReplayTests/testFullScreenClickOnAppWindowIsNotAClockClick
 Exit: 65
 Output:
 ```text
-Test case 'ClockClickReplayTests.testFullScreenHiddenMenuBarRejectsClockHitTest()' failed
+Test case 'ClockClickReplayTests.testFullScreenClickOnAppWindowIsNotAClockClick()' failed
 ** TEST FAILED **
 ```
-Verdict: RED
+Verdict: RED, as expected
 
-## Restored
-Reverted the negative control mutation and re-ran `ClockClickReplayTests` and `scripts/test.sh --unit-only` (Exit: 0, Verdict: GREEN).
+Restored the file and ran all of `ClockClickReplayTests` again: exit 0.
+
+## Not proven
+
+- No live full-screen run by the author. The app may only be launched in a Lume VM, and none was available. The live table in the review of #696 was measured with the same window check in a scratch copy, not with this commit.
+- Chrome itself, a notched display, and a second display in full screen.
